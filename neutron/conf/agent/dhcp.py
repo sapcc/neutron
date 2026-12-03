@@ -176,7 +176,20 @@ SCI_OPTS = [
     cfg.StrOpt('unbound_logdir', default='',
                help=_("Directory to write per-namespace unbound logfiles.")),
     cfg.IntOpt('unbound_rpz_ttl', default=5,
-               help=_('DNS record TTL for OpenStack network local names.')),
+               help=_("DNS record TTL for OpenStack network local names.")),
+    cfg.IntOpt('unbound_infra_ttl_fwd', default=120,
+               help=_("TTL for information about reachability of upstreams "
+                      "when forwarding.")),
+    cfg.IntOpt('unbound_jostle_fwd', default=200,
+               help=_("Timeout used when the unbound is very busy and "
+                      "forwarding only.")),
+    cfg.BoolOpt('unbound_keep_probing_fwd', default=True,
+                help=_("Enable unbound to continue probing upstreams that "
+                       "are marked unreachable when forwarding only.")),
+    cfg.IntOpt('unbound_msg_retry_fwd', default=2,
+               help=_("How often to retry a query against each upstream "
+                      "when forwarding only.")),
+
 ]
 
 
