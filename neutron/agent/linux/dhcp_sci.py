@@ -435,15 +435,18 @@ class WrapUnbound(ProcessWrapper):
     def _output_unbound_config_file(self):
         """Write the unbound config file for the network namespace."""
 
+        scicfg = self.conf.SCI
         buf = io.StringIO()
 
         # include our static base config
         buf.write('include-toplevel: '
-                  f'"{self.conf.SCI.unbound_common_config_file}"\n\n')
+                  f'"{scicfg.unbound_common_config_file}"\n\n')
 
         settings = {'pidfile': self.pidfile, }
-        if self.conf.SCI.unbound_logdir:
-            settings['logfile'] = (f'{self.conf.SCI.unbound_logdir}/'
+
+
+        if scicfg.unbound_logdir:
+            settings['logfile'] = (f'{scicfg.unbound_logdir}/'
                                    f'unbound-{self.network.id}.log')
 
         if self.has_dns_forwarders:
@@ -456,12 +459,29 @@ class WrapUnbound(ProcessWrapper):
             # time to live for entries in the host cache incl roundtrip timing
             # this is important when our upstreams are briefly unavailable.
             # they are in our own infra, so we assume they usually are up
-            # again quickly
-            settings['infra-host-ttl'] = '10'
-            # also keep probing hosts that were marked down
-            settings['infra-keep-probing'] = 'yes'
+            # again quickly. Caveat: when networks have no connectivity this
+            # value needs to be chosen carefully, a too low value can consume
+            # all CPU.
+            settings['infra-host-ttl'] = scicfg.unbound_infra_ttl_fwd
+
+            # allow keep probing hosts that were marked down
+            if scicfg.unbound_keep_probing_fwd:
+                settings['infra-keep-probing'] = 'yes'
+
+            # allow limiting the number of retries on our upstreams, mitigating
+            # issues where the network has no outside connectivity,
+            # requests pile up and unbound consumes 100% CPU.
+            settings['outbound-msg-retry'] = \
+                scicfg.unbound_msg_retry_fwd
+
+            # the jostle timeout applies "when unbound is very busy"
+            # and allows discarding requests taking too long so
+            # new requests coming in are not starved.
+            # our default is identical to unbound at 200
+            settings['jostle-timeout'] = scicfg.unbound_jostle_fwd
+
         else:
-            # default is 900
+            # allow noticing working upstreams faster, default: 900
             settings['infra-host-ttl'] = '120'
 
         self._add_unbound_section(buf, 'server', settings)
