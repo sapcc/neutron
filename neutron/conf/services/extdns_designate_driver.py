@@ -69,6 +69,10 @@ designate_opts = [
                       'admin@<dns_domain>')),
     cfg.StrOpt('region_name',
                help=_('Name of designate region to use.')),
+    cfg.StrOpt('ptr_zone_pool_id',
+               help=_('ID of the Designate pool in which Neutron creates '
+                      'PTR (reverse) zones. If not set, Designate chooses '
+                      'the pool.')),
 ]
 
 
