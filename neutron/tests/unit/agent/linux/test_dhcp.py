@@ -536,6 +536,27 @@ class FakeV4MultipleAgentsWithoutDnsProvided(object):
         self.namespace = 'qdhcp-ns'
 
 
+class FakeV4MissingAgentWithoutDnsProvided(object):
+    def __init__(self):
+        self.id = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+        self.subnets = [FakeV4SubnetMultipleAgentsWithoutDnsProvided()]
+        # Simulates a config skew where only one of the two expected DHCP
+        # agent ports is present, so a single agent IP is available.
+        self.ports = [FakePort1(), FakePort2(), FakePort3(), FakeRouterPort(),
+                      FakePortMultipleAgents1()]
+        self.namespace = 'qdhcp-ns'
+
+
+class FakeV4MissingAllAgentsWithoutDnsProvided(object):
+    def __init__(self):
+        self.id = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+        self.subnets = [FakeV4SubnetMultipleAgentsWithoutDnsProvided()]
+        # Simulates a config skew where neither of the two expected DHCP
+        # agent ports is present, so no agent IP is available at all.
+        self.ports = [FakePort1(), FakePort2(), FakePort3(), FakeRouterPort()]
+        self.namespace = 'qdhcp-ns'
+
+
 class FakeV4AgentWithoutDnsProvided(object):
     def __init__(self):
         self.id = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
@@ -2049,6 +2070,8 @@ class TestDnsmasq(TestBase):
                                     FakeV4MultipleAgentsWithoutDnsProvided())
 
     def test_output_opts_file_agent_dns_provided(self):
+        # If only one agent is provided, we expect that agent's IP to be
+        # written here as the dns-server. This changes the upstream behaviour.
         expected = (
             'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
             'option:classless-static-route,'
@@ -2056,7 +2079,9 @@ class TestDnsmasq(TestBase):
             'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
             '249,169.254.169.254/32,192.168.0.1,0.0.0.0/0,192.168.0.1\n'
             'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
-            'option:router,192.168.0.1').lstrip()
+            'option:router,192.168.0.1\n'
+            'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
+            'option:dns-server,192.168.0.5').lstrip()
 
         self._test_output_opts_file(expected,
                                     FakeV4AgentWithoutDnsProvided())
@@ -2090,6 +2115,42 @@ class TestDnsmasq(TestBase):
 
         self._test_output_opts_file(expected,
                                     FakeV4AgentWithNoDnsProvided())
+
+    def test_output_opts_file_agent_with_no_dns_provided_missing_agent_ip(
+            self):
+        # Only one DHCP agent port is present (config skew), so a single
+        # agent IP is available. The dns-server option should still be
+        # advertised with that one IP instead of being dropped.
+        expected = (
+            'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
+            'option:classless-static-route,'
+            '169.254.169.254/32,192.168.0.1,0.0.0.0/0,192.168.0.1\n'
+            'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
+            '249,169.254.169.254/32,192.168.0.1,0.0.0.0/0,192.168.0.1\n'
+            'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
+            'option:router,192.168.0.1\n'
+            'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
+            'option:dns-server,192.168.0.5').lstrip()
+
+        self._test_output_opts_file(
+            expected, FakeV4MissingAgentWithoutDnsProvided())
+
+    def test_output_opts_file_agent_with_no_dns_provided_missing_all_agents(
+            self):
+        # Neither DHCP agent port is present (config skew), so no agent IP
+        # is available. The subnet never enters the dns-server collection,
+        # so no dns-server option is advertised at all.
+        expected = (
+            'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
+            'option:classless-static-route,'
+            '169.254.169.254/32,192.168.0.1,0.0.0.0/0,192.168.0.1\n'
+            'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
+            '249,169.254.169.254/32,192.168.0.1,0.0.0.0/0,192.168.0.1\n'
+            'tag:subnet-dddddddd-dddd-dddd-dddd-dddddddddddd,'
+            'option:router,192.168.0.1').lstrip()
+
+        self._test_output_opts_file(
+            expected, FakeV4MissingAllAgentsWithoutDnsProvided())
 
     def test_output_opts_file_multiple_agents_with_dns_provided(self):
         expected = (

@@ -1472,7 +1472,23 @@ class Dnsmasq(DhcpLocalProcess):
             for ip_version in (4, 6):
                 vx_ips = [ip for ip in ips
                           if netaddr.IPAddress(ip).version == ip_version]
-                if len(vx_ips) > 1:
+                # The default HA setup expects two DHCP servers per network,
+                # so fewer than two IPs here is unexpected: log it for
+                # visibility.
+                if len(vx_ips) <= 1:
+                    LOG.error("Default setup expects two DHCP servers per "
+                              "network, but found for "
+                              "network %(network_id)s subnet %(subnet_id)s "
+                              "(IPv%(ip_version)d): %(ips)s",
+                              {'network_id': self.network.id,
+                               'subnet_id': subnet_id,
+                               'ip_version': ip_version,
+                               'ips': ', '.join(vx_ips) or 'none'})
+                # We observed a config skew between the two DHCP processes,
+                # where one process was missing its dns-server config. Relax
+                # the check to advertise a dns-server whenever we have at
+                # least one IP, so clients still get a usable resolver.
+                if len(vx_ips) >= 1:
                     options.append(
                         self._format_option(
                             ip_version, self._SUBNET_TAG_PREFIX % subnet_id,
