@@ -1415,6 +1415,20 @@ class TestDhcpAgentEventHandler(base.BaseTestCase):
                                                         fake_network,
                                                         prio=True)
 
+    def test_port_create_end_with_dhcp(self):
+        # In case a new dhcp port is created that is not hosted on our own
+        # agent we need to make sure to refresh our agents to _at least_
+        # configure the correct dns options.
+        self.dhcp.refresh_dhcp_helper = mock.Mock()
+        dhcp_port_other_host = copy.deepcopy(fake_dhcp_port)
+        dhcp_port_other_host.device_id = utils.get_dhcp_agent_device_id(
+            fake_network.id, 'otherhostname')
+        payload = dict(port=dhcp_port_other_host)
+        self.cache.get_network_by_id.return_value = fake_network
+        self.dhcp.port_create_end(None, payload)
+        self.dhcp._process_resource_update()
+        self.dhcp.refresh_dhcp_helper.assert_called_once_with(fake_network.id)
+
     def test_port_create_end_no_resync_if_same_port_already_in_cache(self):
         self.reload_allocations_p = mock.patch.object(self.dhcp,
                                                       'reload_allocations')
