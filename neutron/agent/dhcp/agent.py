@@ -237,7 +237,8 @@ class DhcpAgent(manager.Manager):
                 opt_name='resync_throttle',
                 opt_value=self.conf.resync_throttle)
         self._periodic_resync_event = threading.Event()
-        self.cache = NetworkCache()
+        self.cache = NetworkCache(conf=self.conf,
+                                  refresh_network=self.refresh_dhcp_helper)
         self.dhcp_driver_cls = importutils.import_class(self.conf.dhcp_driver)
         self.plugin_rpc = DhcpPluginApi(topics.PLUGIN, self.conf.host)
         # create dhcp dir to store dhcp info
@@ -769,6 +770,11 @@ class DhcpAgent(manager.Manager):
         network = self.cache.get_network_by_id(updated_port.network_id)
         if not network:
             return
+        if len(network.ports) < 2:
+            ## refresh cache, as dhcp agent is responsible for creating the ports
+            network = self.safe_get_network_info(network.id)
+            self.cache.put(network)
+
         # treat update as a create event
         self.reload_allocations(updated_port, network, prio=True)
 
@@ -829,6 +835,12 @@ class DhcpAgent(manager.Manager):
         network = self.cache.get_network_by_id(created_port.network_id)
         if not network:
             return
+
+        if len(network.ports) < 2:
+            ## refresh cache, as dhcp agent is responsible for creating the ports
+            network = self.safe_get_network_info(network.id)
+            self.cache.put(network)
+
         new_ips = {i['ip_address'] for i in created_port['fixed_ips']}
         for port_cached in network.ports:
             # if in the same network there are ports cached with the same
@@ -1085,16 +1097,24 @@ class DhcpPluginApi(base_agent_rpc.BasePluginApi):
 
 class NetworkCache(object):
     """Agent cache of the current network state."""
-    def __init__(self):
+    def __init__(self, conf=None, refresh_network=None):
         self.cache = {}
         self.subnet_lookup = {}
         self.port_lookup = {}
+        self._network_age = {}
+        self._conf = conf
+        self._refresh_network = refresh_network
         self._deleted_ports = set()
         self._deleted_ports_ts = []
         self.cleanup_loop = loopingcall.FixedIntervalLoopingCall(
             self.cleanup_deleted_ports)
         self.cleanup_loop.start(DELETED_PORT_MAX_AGE,
                                 initial_delay=DELETED_PORT_MAX_AGE)
+        max_age = getattr(conf, 'network_cache_max_age', 0) if conf else 0
+        if max_age and refresh_network:
+            self.refresh_loop = loopingcall.FixedIntervalLoopingCall(
+                self.refresh_outdated_networks)
+            self.refresh_loop.start(max_age, initial_delay=max_age)
 
     def is_port_message_stale(self, payload):
         orig = self.get_port_by_id(payload['id']) or {}
@@ -1135,6 +1155,8 @@ class NetworkCache(object):
         for port in network.ports:
             self.port_lookup[port.id] = network.id
 
+        self._network_age[network.id] = timeutils.utcnow_ts()
+
     def remove(self, network):
         del self.cache[network.id]
 
@@ -1144,6 +1166,8 @@ class NetworkCache(object):
 
         for port in network.ports:
             del self.port_lookup[port.id]
+
+        self._network_age.pop(network.id, None)
 
     def put_port(self, port):
         network = self.get_network_by_id(port.network_id)
@@ -1210,6 +1234,27 @@ class NetworkCache(object):
 
         if idx:
             self._deleted_ports_ts = self._deleted_ports_ts[idx:]
+
+    def refresh_outdated_networks(self):
+        """Refresh cached networks older than 'network_cache_max_age'.
+
+        Iterates the per-network age map and, for every network whose last
+        update is older than the configured max age, triggers a refresh via
+        the callback supplied at construction time.
+        """
+        max_age = getattr(self._conf, 'network_cache_max_age', 0)
+        if not max_age or not self._refresh_network:
+            return
+        timestamp_min = timeutils.utcnow_ts() - max_age
+        # Snapshot the outdated ids: refreshing a network calls put(), which
+        # mutates self._network_age while we would otherwise be iterating it.
+        outdated = [net_id for net_id, ts in self._network_age.items()
+                    if ts <= timestamp_min]
+        for net_id in outdated:
+            try:
+                self._refresh_network(net_id)
+            except Exception:
+                LOG.exception("Failed to refresh outdated network %s", net_id)
 
 
 class DhcpAgentWithStateReport(DhcpAgent):

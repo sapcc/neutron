@@ -95,6 +95,11 @@ DHCP_AGENT_OPTS = [
     cfg.IntOpt('dhcp_agent_check_interval', default=30,
                help=_('Number of seconds between running '
                       'the dhcp-agent-check for detecting missing networks')),
+    cfg.IntOpt('network_cache_max_age', default=3600, min=0,
+               help=_('Maximum age in seconds of a network entry in the DHCP '
+                      'agent cache before it is automatically refreshed from '
+                      'the Neutron server. Set to 0 to disable periodic '
+                      'cache refresh.')),
 ]
 
 DHCP_OPTS = [
