@@ -816,7 +816,10 @@ class DhcpAgent(manager.Manager):
         """Handle the port.create.end notification event."""
         created_port = dhcp.DictModel(payload['port'])
         if not dhcp.port_requires_dhcp_configuration(created_port):
-            return
+            # dhcp ports need special handling to ensure dns config
+            device_owner = getattr(created_port, 'device_owner', None)
+            if device_owner != constants.DEVICE_OWNER_DHCP:
+                return
         update = DHCPResourceUpdate(created_port.network_id,
                                     payload.get('priority', DEFAULT_PRIORITY),
                                     action='_port_create',
@@ -826,6 +829,18 @@ class DhcpAgent(manager.Manager):
     @_wait_if_syncing
     @log_helpers.log_method_call
     def _port_create(self, created_port):
+        if created_port['device_owner'] == constants.DEVICE_OWNER_DHCP:
+            # special case: new dhcp agent port spawned somewhere else,
+            # we need to update our cache so the dhcp agent is configured
+            # correctly
+            if not self._is_port_on_this_agent(created_port):
+                LOG.info("Network %s got new dhcp port %s not hosted on us, "
+                         "refreshing dhcp config.",
+                         created_port['network_id'], created_port['id'])
+                self.refresh_dhcp_helper(created_port['network_id'])
+            return
+
+        # normal non-dhcp port handling
         network = self.cache.get_network_by_id(created_port.network_id)
         if not network:
             return
