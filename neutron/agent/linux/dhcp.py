@@ -1988,11 +1988,18 @@ class DeviceManager(object):
             except Exception:
                 with excutils.save_and_reraise_exception():
                     LOG.exception('Unable to plug DHCP port for '
-                                  'network %s. Releasing port.',
+                                  'network %s. Setting port to reserved.',
                                   network.id)
                     # We should unplug the interface in bridge side.
                     self.unplug(interface_name, network)
-                    self.plugin.release_dhcp_port(network.id, port.device_id)
+                    # Set the port to reserved instead of deleting it, so its
+                    # IP allocation survives and is reused on the next setup
+                    # attempt (same behaviour as unscheduling a network).
+                    self.plugin.update_dhcp_port(
+                        port.id,
+                        {'port': {'network_id': network.id,
+                                  'device_id':
+                                      constants.DEVICE_ID_RESERVED_DHCP_PORT}})
 
             self.fill_dhcp_udp_checksums(namespace=network.namespace)
         ip_cidrs = []

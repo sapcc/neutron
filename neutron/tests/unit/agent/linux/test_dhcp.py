@@ -3633,6 +3633,43 @@ class TestDeviceManager(TestConfBase):
         self._test_setup(self.mock_load_interface_driver,
                          self.mock_ip_lib, use_gateway_ips=True)
 
+    def test_setup_plug_failure_sets_port_to_reserved(self):
+        # When plugging fails, the port is set to reserved (keeping its
+        # IP) rather than released (which deletes it); the original
+        # exception propagates.
+        with mock.patch.object(dhcp.ip_lib, 'IPDevice'):
+            plugin = mock.Mock()
+            mgr = dhcp.DeviceManager(self.conf, plugin)
+            network = FakeDeviceManagerNetwork()
+            network.project_id = 'Project A'
+
+            def mock_create(dict):
+                port = dhcp.DictModel(dict['port'])
+                port.id = 'abcd-123456789'
+                port.mac_address = '00-12-34-56-78-90'
+                port.fixed_ips = [
+                    dhcp.DictModel({'subnet_id': ip['subnet_id'],
+                                    'ip_address': 'unique-IP-address'})
+                    for ip in port.fixed_ips
+                ]
+                return port
+
+            plugin.create_dhcp_port.side_effect = mock_create
+            mgr.driver.get_device_name.return_value = 'ns-XXX'
+            mgr.driver.use_gateway_ips = False
+            self.mock_ip_lib.ensure_device_is_ready.return_value = False
+            # ...and make plugging it fail.
+            mgr.plug = mock.Mock(side_effect=RuntimeError())
+
+            self.assertRaises(RuntimeError, mgr.setup, network)
+
+            self.assertFalse(plugin.release_dhcp_port.called)
+            plugin.update_dhcp_port.assert_called_once_with(
+                'abcd-123456789',
+                {'port': {
+                    'network_id': network.id,
+                    'device_id': constants.DEVICE_ID_RESERVED_DHCP_PORT}})
+
     def _test_setup_reserved(self, enable_isolated_metadata=False,
                              force_metadata=False):
         with mock.patch.object(dhcp.ip_lib, 'IPDevice') as mock_IPDevice:
