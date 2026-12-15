@@ -14,6 +14,9 @@
 #    under the License.
 
 import io
+import shutil
+import tempfile
+
 from unittest import mock
 
 from oslo_config import fixture as fixture_config
@@ -105,33 +108,32 @@ class TestFixedProcessManager(TestConfBase):
                     delete_pid_file=False
             )
 
-
 class TestProcessWrapper(TestConfBase):
-
     def setUp(self):
         super().setUp()
         agent_conf.register_process_monitor_opts(self.conf)
 
+        self.net_conf_dir = tempfile.mkdtemp(prefix='test-process-wrapper-')
+        self.addCleanup(shutil.rmtree, self.net_conf_dir)
+
     def get_wrapper(self):
-
         class Wrapper(ProcessWrapper):
-
             @property
             def service_name(self):
                 return 'MockWrapper'
 
         pm = ProcessMonitor(self.conf, 'fake_rtype')
         with mock.patch.object(Wrapper, '_preflight_check'):
-            return Wrapper(self.conf,
-                           network=FakeDualNetwork(),
-                           net_conf_dir='/tmp/conf/dir',
-                           process_monitor=pm,
-                           process_uuid='mock/uuid'
-                           )
+            return Wrapper(
+                self.conf,
+                network=FakeDualNetwork(),
+                net_conf_dir=self.net_conf_dir,
+                process_monitor=pm,
+                process_uuid='mock/uuid',
+            )
 
     def test_preflight_check_runs_once(self):
-        """Verify preflight check only runs once per class, not instance"""
-
+        """Verify preflight check only runs once per class, not instance."""
         class TestWrapper(ProcessWrapper):
             preflight_call_count = 0
 
@@ -142,29 +144,30 @@ class TestProcessWrapper(TestConfBase):
             def _preflight_check(self):
                 TestWrapper.preflight_call_count += 1
 
-        # Reset class variable
         TestWrapper._preflight_check_done = False
         TestWrapper.preflight_call_count = 0
-
         pm = ProcessMonitor(self.conf, 'fake_rtype')
-        # First instantiation should run preflight check
-        TestWrapper(self.conf,
-                    network=FakeDualNetwork(),
-                    net_conf_dir='/tmp/conf/dir',
-                    process_monitor=pm,
-                    process_uuid='mock/uuid1')
+
+        TestWrapper(
+            self.conf,
+            network=FakeDualNetwork(),
+            net_conf_dir=self.net_conf_dir,
+            process_monitor=pm,
+            process_uuid='mock/uuid1',
+        )
         self.assertEqual(1, TestWrapper.preflight_call_count)
 
-        # Second instantiation should NOT run preflight check
-        TestWrapper(self.conf,
-                    network=FakeDualNetwork(),
-                    net_conf_dir='/tmp/conf/dir',
-                    process_monitor=pm,
-                    process_uuid='mock/uuid2')
+        TestWrapper(
+            self.conf,
+            network=FakeDualNetwork(),
+            net_conf_dir=self.net_conf_dir,
+            process_monitor=pm,
+            process_uuid='mock/uuid2',
+        )
         self.assertEqual(1, TestWrapper.preflight_call_count)
 
     def test_get_process_manager_returns_fixed_process_manager(self):
-        """Verify FixedProcessManager is returned, not upstream ProcessManager
+        """Verify FixedProcessManager is returned, not upstream ProcessManager.
 
         Once upstream fixes the bug, this can be removed. Until then make
         sure we use the fixed one locally.
@@ -174,19 +177,14 @@ class TestProcessWrapper(TestConfBase):
         self.assertIsInstance(pm, FixedProcessManager)
 
     def test_spawn_or_reload_when_active_and_reload_succeeds(self):
-        """When process is active and reload() returns True,
-        don't call pm.enable()
-        """
+        """When active and reload() returns True, don't call pm.enable()."""
         wrapper = self.get_wrapper()
         with (mock.patch.object(wrapper, '_get_process_manager')
               as mock_get_pm,
               mock.patch.object(wrapper, 'reload', return_value=True)):
-
             mock_pm = mock_get_pm.return_value
             mock_pm.active = True
-
             wrapper._spawn_or_reload(reload_with_HUP=True)
-
             mock_pm.enable.assert_not_called()
 
 
