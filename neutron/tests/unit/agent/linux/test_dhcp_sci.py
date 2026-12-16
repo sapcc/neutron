@@ -125,16 +125,15 @@ class TestProcessWrapper(TestConfBase):
 
         pm = ProcessMonitor(self.conf, 'fake_rtype')
         with mock.patch.object(Wrapper, '_preflight_check'):
-            return Wrapper(
-                self.conf,
-                network=FakeDualNetwork(),
-                net_conf_dir=self.net_conf_dir,
-                process_monitor=pm,
-                process_uuid='mock/uuid',
-            )
+            return Wrapper(self.conf,
+                           network=FakeDualNetwork(),
+                           net_conf_dir=self.net_conf_dir,
+                           process_monitor=pm,
+                           process_uuid='mock/uuid',)
 
     def test_preflight_check_runs_once(self):
-        """Verify preflight check only runs once per class, not instance."""
+        """Verify preflight check only runs once per class, not instance"""
+
         class TestWrapper(ProcessWrapper):
             preflight_call_count = 0
 
@@ -145,30 +144,29 @@ class TestProcessWrapper(TestConfBase):
             def _preflight_check(self):
                 TestWrapper.preflight_call_count += 1
 
+        # Reset class variable
         TestWrapper._preflight_check_done = False
         TestWrapper.preflight_call_count = 0
         pm = ProcessMonitor(self.conf, 'fake_rtype')
 
-        TestWrapper(
-            self.conf,
-            network=FakeDualNetwork(),
-            net_conf_dir=self.net_conf_dir,
-            process_monitor=pm,
-            process_uuid='mock/uuid1',
-        )
+        TestWrapper(self.conf,
+                    network=FakeDualNetwork(),
+                    net_conf_dir=self.net_conf_dir,
+                    process_monitor=pm,
+                    process_uuid='mock/uuid1',)
+        
         self.assertEqual(1, TestWrapper.preflight_call_count)
 
-        TestWrapper(
-            self.conf,
-            network=FakeDualNetwork(),
-            net_conf_dir=self.net_conf_dir,
-            process_monitor=pm,
-            process_uuid='mock/uuid2',
-        )
+        TestWrapper(self.conf,
+                    network=FakeDualNetwork(),
+                    net_conf_dir=self.net_conf_dir,
+                    process_monitor=pm,
+                    process_uuid='mock/uuid2',)
+        
         self.assertEqual(1, TestWrapper.preflight_call_count)
 
     def test_get_process_manager_returns_fixed_process_manager(self):
-        """Verify FixedProcessManager is returned, not upstream ProcessManager.
+        """Verify FixedProcessManager is returned, not upstream ProcessManager
 
         Once upstream fixes the bug, this can be removed. Until then make
         sure we use the fixed one locally.
@@ -178,7 +176,7 @@ class TestProcessWrapper(TestConfBase):
         self.assertIsInstance(pm, FixedProcessManager)
 
     def test_spawn_or_reload_when_active_and_reload_succeeds(self):
-        """When active and reload() returns True, don't call pm.enable()."""
+        """When active and reload() returns True, don't call pm.enable()"""
         wrapper = self.get_wrapper()
         with (mock.patch.object(wrapper, '_get_process_manager')
               as mock_get_pm,
