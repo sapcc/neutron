@@ -76,9 +76,9 @@ class TestFixedProcessManager(TestConfBase):
             f.disable('9', get_stop_command=cb, delete_pid_file=False)
 
             self.assertTrue(
-                    mock_delete.called,
-                    "If this test fails, FixedProcessManager can be replaced "
-                    "with ProcessManager."
+                mock_delete.called,
+                "If this test fails, FixedProcessManager can be replaced "
+                "with ProcessManager."
             )
             mock_kill.assert_called_once_with(['mockcmd', ], 23)
 
@@ -103,10 +103,11 @@ class TestFixedProcessManager(TestConfBase):
             f.reload_cfg()
 
             mock_super_disable.assert_called_once_with(
-                    sig=None,  # <-- the fix: sig changed from '9' to None
-                    get_stop_command=cb,
-                    delete_pid_file=False
+                sig=None,  # <-- the fix: sig changed from '9' to None
+                get_stop_command=cb,
+                delete_pid_file=False
             )
+
 
 class TestProcessWrapper(TestConfBase):
     def setUp(self):
@@ -225,11 +226,11 @@ class TestWrapUnbound(base.BaseTestCase):
         """Helper to create WrapUnbound instance without mocking preflight"""
 
         return WrapUnbound(
-                conf=conf or self.conf,
-                network=self.network,
-                net_conf_dir='/var/lib/neutron/dhcp/net-uuid-1234',
-                process_monitor=self.process_monitor,
-                process_uuid='net-uuid-1234',
+            conf=conf or self.conf,
+            network=self.network,
+            net_conf_dir='/var/lib/neutron/dhcp/net-uuid-1234',
+            process_monitor=self.process_monitor,
+            process_uuid='net-uuid-1234',
         )
 
     # ------------------------------------------------------------------------
