@@ -76,9 +76,9 @@ class TestFixedProcessManager(TestConfBase):
             f.disable('9', get_stop_command=cb, delete_pid_file=False)
 
             self.assertTrue(
-                mock_delete.called,
-                "If this test fails, FixedProcessManager can be replaced "
-                "with ProcessManager."
+                    mock_delete.called,
+                    "If this test fails, FixedProcessManager can be replaced "
+                    "with ProcessManager."
             )
             mock_kill.assert_called_once_with(['mockcmd', ], 23)
 
@@ -148,6 +148,7 @@ class TestProcessWrapper(TestConfBase):
         TestWrapper._preflight_check_done = False
         TestWrapper.preflight_call_count = 0
         pm = ProcessMonitor(self.conf, 'fake_rtype')
+        # First instantiation should run preflight check
 
         TestWrapper(self.conf,
                     network=FakeDualNetwork(),
