@@ -92,6 +92,26 @@ class L3NatDBFloatingIpTestCaseWithDNSCcloud(L3NatDBFloatingIpTestCaseWithDNS):
         self.assertEqual(self.DNS_NAME, floatingip['dns_name'])
 
     @mock.patch(MOCK_PATH, **mock_config)
+    def test_floatingip_create_with_flip_dns_ptr_zone_pool(self, mock_args):
+        # With a PTR zone pool configured, the reverse zone of the floating
+        # IP is created in that pool before Designate is asked to set the PTR.
+        cfg.CONF.set_override('ptr_zone_pool_id', 'pool-1', group='designate')
+        self.mock_admin_client.zones.list.return_value = []
+        self.addCleanup(self.mock_admin_client.zones.list.reset_mock,
+                        return_value=True)
+        with self._create_floatingip_with_dns(
+                flip_dns_domain=self.DNS_DOMAIN,
+                flip_dns_name=self.DNS_NAME) as flip:
+            floatingip = flip
+        _in_addr_name, in_addr_zone_name = self._get_in_addr(
+            floatingip['floating_ip_address'])
+        self.mock_admin_client.zones.create.assert_called_once_with(
+            in_addr_zone_name, email=mock.ANY, description=mock.ANY,
+            attributes={'pool_id': 'pool-1'})
+        self._assert_recordset_created(floatingip['floating_ip_address'],
+                                       floatingip["id"])
+
+    @mock.patch(MOCK_PATH, **mock_config)
     def test_floatingip_create_with_net_port_dns(self, mock_args):
         cfg.CONF.set_override('dns_domain', self.DNS_DOMAIN)
         with self._create_floatingip_with_dns(net_dns_domain=self.DNS_DOMAIN,
@@ -346,6 +366,174 @@ class TestCCloudDesignateDriver(TestDesignateDriver):
             dns_exc.DNSDomainNotFound,
             self.driver.create_record_set, self.context, 'example.test.',
             'test', ['192.168.0.10'])
+
+    def _set_ptr_zone_pool_id(self, pool_id):
+        cfg.CONF.set_override('ptr_zone_pool_id', pool_id, group='designate')
+        self.driver = driver_ccloud.DesignateCcloud()
+
+    def test_create_new_zone_in_ptr_zone_pool(self):
+        # Designate cannot choose between several eligible pools by itself,
+        # so the configured pool is passed along when a PTR zone is created.
+        self._set_ptr_zone_pool_id('pool-1')
+        self.admin_client.recordsets.create.side_effect = [
+            d_exc.NotFound, None, d_exc.NotFound, None
+        ]
+
+        self.driver.create_record_set(
+            self.context, 'example.test.', 'test',
+            ['192.168.0.10', '2001:db8:0:1::1'])
+
+        self.admin_client.zones.create.assert_has_calls([
+            mock.call(
+                '0.168.192.in-addr.arpa.', email='admin@example.test',
+                description='An in-addr.arpa. zone for reverse lookups set up '
+                            'by Neutron.',
+                attributes={'pool_id': 'pool-1'}),
+            mock.call(
+                '0.0.0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.0.0.0.8.b.d.0.1.0.'
+                '0.2.ip6.arpa.',
+                email='admin@example.test',
+                description='An ip6.arpa. zone for reverse lookups set up by '
+                            'Neutron.',
+                attributes={'pool_id': 'pool-1'}),
+        ])
+        self.assertEqual(4, self.admin_client.recordsets.create.call_count)
+
+    def test_create_record_set_ptr_zone_multiple_pools_found(self):
+        # If the PTR zone cannot be created, the PTR record is skipped.
+        self.admin_client.recordsets.create.side_effect = d_exc.NotFound
+        self.admin_client.zones.create.side_effect = d_exc.Unknown(
+            type='multiple_pools_found')
+
+        self.driver.create_record_set(
+            self.context, 'example.test.', 'test', ['192.168.0.10'])
+
+        self.admin_client.zones.create.assert_called_once()
+        self.admin_client.recordsets.create.assert_called_once()
+
+    def test_create_ptr_zone_in_pool(self):
+        self._set_ptr_zone_pool_id('pool-1')
+
+        self.assertTrue(self.driver._create_ptr_zone(
+            self.admin_client, '0.168.192.in-addr.arpa.',
+            'admin@example.test',
+            'An in-addr.arpa. zone for reverse lookups set up by Neutron.'))
+
+        self.admin_client.zones.create.assert_called_once_with(
+            '0.168.192.in-addr.arpa.', email='admin@example.test',
+            description='An in-addr.arpa. zone for reverse lookups set up by '
+                        'Neutron.',
+            attributes={'pool_id': 'pool-1'})
+
+    def test_create_ptr_zone_errors(self):
+        def create_ptr_zone():
+            return self.driver._create_ptr_zone(
+                self.admin_client, '0.168.192.in-addr.arpa.',
+                'admin@example.test',
+                'An in-addr.arpa. zone for reverse lookups set up by '
+                'Neutron.')
+
+        # created by a parallel request in the meantime
+        self.admin_client.zones.create.side_effect = d_exc.Conflict
+        self.assertTrue(create_ptr_zone())
+
+        # Designate returns multiple_pools_found as 500, and as 400 with the
+        # scheduler fix; designateclient raises Unknown or BadRequest for it.
+        for error in (d_exc.Unknown(type='multiple_pools_found'),
+                      d_exc.BadRequest(type='multiple_pools_found')):
+            self.admin_client.zones.create.side_effect = error
+            with mock.patch.object(driver_ccloud.LOG, 'error') as log_error:
+                self.assertFalse(create_ptr_zone())
+            log_error.assert_called_once()
+
+        self.admin_client.zones.create.side_effect = d_exc.OverQuota
+        self.assertRaises(dns_exc.ExternalDNSOverQuota, create_ptr_zone)
+
+        self.admin_client.zones.create.side_effect = d_exc.Unknown(
+            type='unknown')
+        self.assertRaises(d_exc.Unknown, create_ptr_zone)
+
+    def test_ensure_fip_ptr_zone_creates_ptr_zone(self):
+        # Designate looks the zone up by the name it derives from the
+        # address, which is always the /24, so the prefix size configured for
+        # Neutron's own PTR zones must not change it.
+        cfg.CONF.set_override('ipv4_ptr_zone_prefix_size', 16,
+                              group='designate')
+        self._set_ptr_zone_pool_id('pool-1')
+        self.fallback_client.zones.list.return_value = []
+
+        with mock.patch.object(self.driver, '_create_ptr_zone') as create:
+            self.driver._ensure_fip_ptr_zone(
+                self.context, self.admin_client, '10.220.6.250',
+                'ptr@example.test')
+
+        # the zone may exist in any project, so the lookup covers them all
+        self.fallback_client.zones.list.assert_called_once_with(
+            criterion={'name': '6.220.10.in-addr.arpa.'})
+        create.assert_called_once_with(
+            self.admin_client, '6.220.10.in-addr.arpa.', 'ptr@example.test',
+            'An in-addr.arpa. zone for reverse lookups set up by Neutron.')
+
+    def test_ensure_fip_ptr_zone_skips_existing_zone_and_ipv6(self):
+        # A zone of that name in any project and pool is the one Designate
+        # will use; creating another one in our pool would make the name
+        # ambiguous for Designate. The Designate floating IP API only
+        # handles IPv4.
+        self._set_ptr_zone_pool_id('pool-1')
+        self.fallback_client.zones.list.return_value = [
+            {'id': 'zone-1', 'name': '6.220.10.in-addr.arpa.',
+             'project_id': 'tenant-2', 'pool_id': 'other-pool'},
+        ]
+
+        with mock.patch.object(self.driver, '_create_ptr_zone') as create:
+            self.driver._ensure_fip_ptr_zone(
+                self.context, self.admin_client, '10.220.6.250',
+                'ptr@example.test')
+            self.driver._ensure_fip_ptr_zone(
+                self.context, self.admin_client, '2001:db8:0:1::1',
+                'ptr@example.test')
+
+        self.fallback_client.zones.list.assert_called_once_with(
+            criterion={'name': '6.220.10.in-addr.arpa.'})
+        create.assert_not_called()
+
+    def _create_fip_record_set(self, **kwargs):
+        cfg.CONF.set_override('region_name', 'region-1', group='designate')
+        self.driver.create_record_set(self.context, **kwargs)
+
+    def test_create_fip_record_set_without_ptr_zone_pool(self):
+        # Unchanged default: Designate creates a missing reverse zone itself.
+        self._create_fip_record_set(
+            dns_domain='example.test.', dns_name='test',
+            records=['10.220.6.250'], fip_id='fip-1')
+
+        self.fallback_client.zones.list.assert_not_called()
+        self.admin_client.zones.create.assert_not_called()
+        self.client.floatingips.set.assert_called_once_with(
+            'region-1:fip-1', 'test.example.test.')
+
+    def test_create_fip_record_set_creates_ptr_zone_in_pool(self):
+        self._set_ptr_zone_pool_id('pool-1')
+        cfg.CONF.set_override('ptr_zone_email', 'ptr@example.test',
+                              group='designate')
+        self.fallback_client.zones.list.return_value = []
+        calls = mock.Mock()
+        calls.attach_mock(self.admin_client.zones.create, 'create_zone')
+        calls.attach_mock(self.client.floatingips.set, 'set_ptr')
+
+        self._create_fip_record_set(
+            dns_domain='example.test.', dns_name='test',
+            records=['10.220.6.250'], fip_id='fip-1')
+
+        # the zone has to exist before Designate sets the PTR record
+        self.assertEqual([
+            mock.call.create_zone(
+                '6.220.10.in-addr.arpa.', email='ptr@example.test',
+                description='An in-addr.arpa. zone for reverse lookups set up '
+                            'by Neutron.',
+                attributes={'pool_id': 'pool-1'}),
+            mock.call.set_ptr('region-1:fip-1', 'test.example.test.'),
+        ], calls.mock_calls)
 
     def test_delete_record_set_ambiguous_zone_uses_scoped_fallback(self):
         # If the zone name is ambiguous for the caller, the cleanup goes
